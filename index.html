@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>웨이퍼 불량 분석</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2330; --muted: #667085; --line: #e3e6eb;
+    --pass: #cfe6d6; --pass-edge: #9cc7a9; --out: #e9ebef; --accent: #2a62d9;
+    --good: #1b7f4b; --bad: #b42318;
+    --c-crack: #e07a1f; --c-open_short: #c0392b; --c-leakage: #8e44ad;
+    --c-vth_shift: #2a7fd1; --c-particle: #12917a; --c-parametric: #7a8594;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12161d; --panel: #1b212b; --ink: #e8ebf0; --muted: #9aa4b2; --line: #2c3441;
+      --pass: #2a4a38; --pass-edge: #3d6b50; --out: #242b36; --accent: #6b97f2;
+      --good: #4cc38a; --bad: #ff7a70;
+      --c-crack: #f09a4a; --c-open_short: #ef6f60; --c-leakage: #b98ae0;
+      --c-vth_shift: #5fa8ee; --c-particle: #3fc2a8; --c-parametric: #9aa7b8;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #12161d; --panel: #1b212b; --ink: #e8ebf0; --muted: #9aa4b2; --line: #2c3441;
+    --pass: #2a4a38; --pass-edge: #3d6b50; --out: #242b36; --accent: #6b97f2;
+    --good: #4cc38a; --bad: #ff7a70;
+    --c-crack: #f09a4a; --c-open_short: #ef6f60; --c-leakage: #b98ae0;
+    --c-vth_shift: #5fa8ee; --c-particle: #3fc2a8; --c-parametric: #9aa7b8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 24px; align-items: end; }
+  .controls label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .controls input[type=range] { width: 100%; }
+  .val { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--ink); border: 0; padding: 6px 12px; cursor: pointer; font: inherit; }
+  .seg button[aria-pressed=true] { background: var(--accent); color: #fff; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+  .kpi { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .kpi .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .l { font-size: 12px; color: var(--muted); }
+  .delta { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .delta b { color: var(--ink); }
+  svg { width: 100%; height: auto; display: block; }
+  .die { stroke: var(--panel); stroke-width: 0.6; cursor: pointer; }
+  .die:hover { stroke: var(--ink); stroke-width: 1.2; }
+  .die.sel { stroke: var(--ink); stroke-width: 1.6; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin-top: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  .legend .off { opacity: .35; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .grp { text-align: center !important; border-bottom: 1px solid var(--line); }
+  tr.pick { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  tr.clickable { cursor: pointer; }
+  .detail { font-size: 13px; }
+  .detail .row { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px dashed var(--line); padding: 3px 0; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; color: #fff; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+  .badge.ok { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+  .badge.ng { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+  .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .scroll { overflow-x: auto; }
+</style>
+<style>
+  /* chart series colors: reference categorical order, checked with the palette validator (3 slots all-pairs, 8 adjacent) */
+  :root {
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+    --axis: #c2c2c2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+      --axis: #474747;
+    }
+  }
+  :root[data-theme="dark"] {
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+    --axis: #474747;
+  }
+  .ctl { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; margin-bottom: 12px; }
+  .ctl label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .ctl select, .ctl input[type=range] { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .ctl input[type=range] { padding: 0; width: 140px; border: 0; }
+  #chartbox svg text { font-family: inherit; }
+  #chartbox .cap { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+  .clegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; margin: 8px 0 0; }
+  .clegend span { display: inline-flex; align-items: center; gap: 6px; }
+  .clegend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; border-radius: 2px; }
+  .clegend i.sq { width: 11px; height: 11px; border: 0; border-radius: 3px; }
+  #tip { position: fixed; z-index: 10; pointer-events: none; background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.14); max-width: 260px; }
+  #tip .t { font-weight: 600; margin-bottom: 4px; }
+  #tip .r { display: flex; align-items: center; gap: 6px; }
+  #tip .r b { font-size: 13px; }
+  #tip .r span.l { color: var(--muted); }
+  #tip .k { width: 10px; height: 0; border-top: 2px solid; display: inline-block; }
+  details.tv { margin-top: 10px; }
+  details.tv summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .die-pt:focus, .hit:focus { outline: none; }
+</style>
+<style>
+  /* Look modeled on the reference page: white header with colored shortcut blocks, square #f5f5f5 boxes with #ddd borders,
+     #444 text, colored label blocks, dark #202020 footer. Colors/layout only; no logos or images copied. */
+  :root {
+    --bg: #ffffff; --panel: #f5f5f5; --line: #dddddd; --ink: #444444; --muted: #777777; --accent: #3956c1;
+    --b1: #4b2283; --b2: #35a5bf; --b3: #3956c1; --b4: #a4005b; --b5: #7cb149;
+  }
+  body { font-family: "Noto Sans KR", "Noto Sans", "Malgun Gothic", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1430px; }
+  #wrapHeader { background: var(--bg); border-bottom: 1px solid var(--line); }
+  #wrapHeader > header { max-width: 1430px; margin: 0 auto; display: flex; flex-flow: row wrap; justify-content: space-between; align-items: stretch; }
+  #wrapHeader .logo { display: flex; align-items: center; height: 70px; padding: 0 16px; font-size: 22px; font-weight: 700; color: var(--ink); }
+  #wrapHeader .sCut { display: flex; flex-flow: row wrap; justify-content: flex-end; align-items: stretch; }
+  #wrapHeader .sCut .item { width: 160px; height: 65px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 16px; text-decoration: none; }
+  #wrapHeader .sCut .item:hover { text-decoration: underline; font-weight: 700; }
+  .c1 { background: var(--b2); } .c2 { background: var(--b3); } .c3 { background: var(--b5); } .c4 { background: var(--b1); }
+  @media (max-width: 840px) {
+    #wrapHeader .logo { width: 100%; justify-content: center; padding: 10px 0; height: auto; }
+    #wrapHeader .sCut { flex-basis: 100%; }
+    #wrapHeader .sCut .item { flex: 1 1 25%; width: auto; height: 44px; font-size: 14px; }
+  }
+  @media (max-width: 550px) { #wrapHeader .sCut .item { flex-basis: 50%; } }
+  h1.pagetitle { text-align: center; font-size: 34px; font-weight: 700; margin: 28px 0 4px; color: var(--ink); }
+  .panel, .kpi, .seg, #tip, .ctl select, .badge, .tag { border-radius: 0; }
+  .panel { border-color: var(--line); }
+  /* section titles: colored label bar, like the reference's colored blocks */
+  .panel > h2 { border-left: 6px solid var(--b2); padding-left: 10px; font-size: 17px; font-weight: 700; }
+  #zonetable, #charts { }
+  #charts > h2 { border-left-color: var(--b5); }
+  .panel:has(#zonetable) > h2 { border-left-color: var(--b3); }
+  .panel:has(#ruletable) > h2 { border-left-color: var(--b1); }
+  .seg button[aria-pressed=true] { background: var(--b3); }
+  .kpi { background: var(--bg); }
+  .kpi .n { color: var(--b3); }
+  a { color: inherit; }
+  #wrapFooter { background: #202020; margin-top: 30px; }
+  #wrapFooter footer { max-width: 1430px; margin: 0 auto; color: #999; text-align: center; padding: 34px 16px; font-size: 14px; }
+  #wrapFooter footer p { margin: 2px 0; }
+</style>
+</head>
+<body>
+<div id="wrapHeader">
+  <header>
+    <div class="logo">웨이퍼 불량 분석</div>
+    <nav class="sCut" aria-label="바로가기">
+      <a class="item c1" href="#cards">웨이퍼 맵</a>
+      <a class="item c2" href="#zonetable">불량 사유 × zone</a>
+      <a class="item c3" href="#charts">그래프</a>
+      <a class="item c4" href="#ruletable">판정 규칙</a>
+    </nav>
+  </header>
+</div>
+<div class="wrap">
+  <h1 class="pagetitle">웨이퍼 비교 분석</h1>
+  <p class="sub" style="text-align:center">웨이퍼를 나란히 놓고 불량이 어디에, 어떤 사유로 몰려 있는지 봅니다. 판정은 합격기준표를 순서대로 적용한 결과입니다.</p>
+
+  <div class="panel">
+    <div class="controls">
+      <div>
+        <label>집계 범위: 중심에서 거리 최소 <span class="val" id="rminv"></span> mm</label>
+        <input type="range" id="rmin" min="0" step="0.5" value="0">
+      </div>
+      <div>
+        <label>집계 범위: 중심에서 거리 최대 <span class="val" id="rmaxv"></span> mm</label>
+        <input type="range" id="rmax" min="0" step="0.5">
+      </div>
+      <div>
+        <label>맵 색 기준</label>
+        <div class="seg" id="mode">
+          <button data-m="reason" aria-pressed="true">불량 사유별</button>
+          <button data-m="pf" aria-pressed="false">합격 / 불량</button>
+        </div>
+      </div>
+      <div>
+        <label>판정 재확인</label>
+        <span id="verify" class="badge ok">확인 중</span>
+      </div>
+    </div>
+    <p class="note" style="margin-bottom:0">처음 값은 데이터 최댓값(모두 집계)입니다. 범위 밖 다이는 맵에서 흐리게 표시되고 숫자에서는 빠집니다.</p>
+  </div>
+
+  <div class="two" id="cards"></div>
+  <div class="panel delta" id="delta"></div>
+
+  <div class="two">
+    <div class="panel">
+      <h2>불량 사유 × zone</h2>
+      <div class="scroll"><table id="zonetable"></table></div>
+      <p class="note">칸 안: 불량 개수 (해당 zone 다이 중 비율). 진할수록 비율이 높습니다. 사유 줄을 누르면 맵에서 그 사유만 강조됩니다.</p>
+    </div>
+    <div class="panel">
+      <h2>판정 규칙 (합격기준표)</h2>
+      <div class="scroll"><table id="ruletable"></table></div>
+      <p class="note">위에서부터 확인하고, 먼저 걸린 줄의 사유 하나로 판정합니다. 하나도 안 걸리면 합격(none)입니다. 공정 단계·장비 정보는 데이터에 없어 연결하지 않았습니다.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="charts">
+    <h2>그래프</h2>
+    <p class="note" style="margin-top:-4px">위의 집계 범위(중심에서 거리)를 그대로 따라갑니다. 범위 밖 다이는 그래프에서도 빠집니다.</p>
+    <div class="ctl" id="ctl"></div>
+    <div id="chartbox"></div>
+    <details class="tv"><summary>표로 보기</summary><div class="scroll" id="charttable"></div></details>
+  </div>
+  <div id="tip" role="tooltip" hidden></div>
+
+  <div class="panel detail" id="detail"><h2>다이 상세</h2><p class="note">맵에서 다이를 누르면 측정값과 판정 근거가 여기에 나옵니다.</p></div>
+</div>
+
+<div id="wrapFooter">
+  <footer>
+    <p>판정 기준: templates/합격기준표.md · 공정 단계·장비 정보는 데이터에 없어 연결하지 않았습니다.</p>
+    <p>웨이퍼 불량 분석 대시보드</p>
+  </footer>
+</div>
+
+<script src="rules.js"></script>
+<script src="wafers.js"></script>
+<script>
+(function () {
+  const W = window.WAFERS, RULES = window.RULES, REASONS = window.REASONS;
+  const ZONES = ["center", "mid", "edge"];
+  const REASON_LABEL = Object.fromEntries(REASONS.map(r => [r.key, r.label]));
+  const MEAS = ["rc_ohm", "ioff_na", "vth_v", "idsat_ma", "ox_thk_nm", "particle_cnt", "crack"];
+  const UNIT = Object.fromEntries(RULES.map(r => [r.col, r.unit]));
+  const NAME = Object.fromEntries(RULES.map(r => [r.col, r.label]));
+  const $ = id => document.getElementById(id);
+
+  // Row objects
+  const ids = Object.keys(W).sort();
+  const data = {};
+  let maxR = 0;
+  ids.forEach(id => {
+    const { cols, rows } = W[id];
+    data[id] = rows.map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]])));
+    data[id].forEach(d => { if (d.radius_mm > maxR) maxR = d.radius_mm; });
+  });
+  maxR = Math.ceil(maxR * 2) / 2;
+
+  // Re-judge a die with the rule table (first match wins)
+  function judge(d) {
+    for (const r of RULES) if (r.trips(d[r.col])) return { reason: r.reason, rule: r };
+    return { reason: "none", rule: null };
+  }
+
+  const state = { rmin: 0, rmax: maxR, mode: "reason", reason: null, sel: null };
+  const rmin = $("rmin"), rmax = $("rmax");
+  rmin.max = maxR; rmax.max = maxR; rmax.value = maxR;
+
+  function inRange(d) { return d.radius_mm >= state.rmin && d.radius_mm <= state.rmax; }
+
+  // ---- verification badge (all rows, independent of the range slider)
+  (function verify() {
+    let bad = 0, n = 0;
+    ids.forEach(id => data[id].forEach(d => {
+      n++;
+      const j = judge(d).reason;
+      const pf = j === "none" ? "PASS" : "FAIL";
+      if (j !== d.fail_type || pf !== d.pass_fail) bad++;
+    }));
+    const el = $("verify");
+    el.className = "badge " + (bad ? "ng" : "ok");
+    el.textContent = bad ? `불일치 ${bad} / ${n}` : `엑셀 판정과 일치 (${n}행, 불일치 0)`;
+  })();
+
+  function stats(id) {
+    const s = { n: 0, fail: 0, byReason: {}, zone: {} };
+    ZONES.forEach(z => { s.zone[z] = { n: 0, fail: 0, by: {} }; });
+    data[id].forEach(d => {
+      if (!inRange(d)) return;
+      s.n++;
+      const z = s.zone[d.zone] || (s.zone[d.zone] = { n: 0, fail: 0, by: {} });
+      z.n++;
+      if (d.pass_fail === "FAIL") {
+        s.fail++; z.fail++;
+        s.byReason[d.fail_type] = (s.byReason[d.fail_type] || 0) + 1;
+        z.by[d.fail_type] = (z.by[d.fail_type] || 0) + 1;
+      }
+    });
+    return s;
+  }
+
+  const pct = (a, b) => b ? (a / b * 100).toFixed(1) + "%" : "-";
+  const color = k => `var(--c-${k})`;
+
+  // ---- map
+  const CELL = 14;
+  function mapSVG(id) {
+    const rows = data[id];
+    const xs = rows.map(d => d.die_x), ys = rows.map(d => d.die_y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const w = (x1 - x0 + 1) * CELL, h = (y1 - y0 + 1) * CELL;
+    const cx = (0 - x0) * CELL, cy = (y1 + 1) * CELL; // wafer center: die pitch is 10 mm, center at die index 0 edge
+    const mm = CELL / 10;
+    let out = `<svg viewBox="-8 -8 ${w + 16} ${h + 16}" role="img" aria-label="웨이퍼 ${id} 맵">`;
+    out += `<circle cx="${cx}" cy="${h - (0 - y0) * CELL}" r="${maxR * mm}" fill="none" stroke="var(--line)" stroke-dasharray="3 3"/>`;
+    out += `<circle cx="${cx}" cy="${h - (0 - y0) * CELL}" r="${state.rmax * mm}" fill="none" stroke="var(--accent)" stroke-width="1"/>`;
+    if (state.rmin > 0) out += `<circle cx="${cx}" cy="${h - (0 - y0) * CELL}" r="${state.rmin * mm}" fill="none" stroke="var(--accent)" stroke-width="1"/>`;
+    rows.forEach((d, i) => {
+      const x = (d.die_x - x0) * CELL, y = (y1 - d.die_y) * CELL;
+      const ok = inRange(d), fail = d.pass_fail === "FAIL";
+      let fill;
+      if (!ok) fill = "var(--out)";
+      else if (!fail) fill = "var(--pass)";
+      else fill = state.mode === "reason" ? color(d.fail_type) : "var(--bad)";
+      let op = 1;
+      if (ok && state.reason && !(fail && d.fail_type === state.reason)) op = 0.25;
+      const sel = state.sel && state.sel.id === id && state.sel.i === i ? " sel" : "";
+      out += `<rect class="die${sel}" data-w="${id}" data-i="${i}" x="${x}" y="${y}" width="${CELL - 1}" height="${CELL - 1}" rx="2" fill="${fill}" opacity="${op}"><title>(${d.die_x}, ${d.die_y}) 거리 ${d.radius_mm} mm · ${d.pass_fail}${fail ? " · " + (REASON_LABEL[d.fail_type] || d.fail_type) : ""}</title></rect>`;
+    });
+    return out + "</svg>";
+  }
+
+  function legend() {
+    let h = `<div class="legend"><span><i style="background:var(--pass)"></i>합격</span>`;
+    if (state.mode === "reason") {
+      REASONS.forEach(r => {
+        const off = state.reason && state.reason !== r.key ? " off" : "";
+        h += `<span class="lg${off}" data-r="${r.key}"><i style="background:${color(r.key)}"></i>${r.label}</span>`;
+      });
+    } else h += `<span><i style="background:var(--bad)"></i>불량</span>`;
+    return h + `<span><i style="background:var(--out)"></i>집계 범위 밖</span></div>`;
+  }
+
+  // ---- render
+  function render() {
+    $("rminv").textContent = state.rmin; $("rmaxv").textContent = state.rmax;
+    const S = Object.fromEntries(ids.map(id => [id, stats(id)]));
+
+    $("cards").innerHTML = ids.map(id => {
+      const s = S[id], pass = s.n - s.fail;
+      return `<div class="panel"><h2>${id} <span class="sub" style="font-weight:400">${W[id].lot}</span></h2>
+        <div class="kpis">
+          <div class="kpi"><div class="n">${pct(s.fail, s.n)}</div><div class="l">불량률</div></div>
+          <div class="kpi"><div class="n">${pass}</div><div class="l">합격 (${pct(pass, s.n)})</div></div>
+          <div class="kpi"><div class="n">${s.fail}</div><div class="l">불량 / 집계 ${s.n}</div></div>
+        </div>${mapSVG(id)}${legend()}</div>`;
+    }).join("");
+
+    if (ids.length >= 2) {
+      const a = ids[0], b = ids[1];
+      const ra = S[a].n ? S[a].fail / S[a].n * 100 : 0, rb = S[b].n ? S[b].fail / S[b].n * 100 : 0;
+      const d = rb - ra;
+      $("delta").innerHTML = `<b>${a}</b> ${ra.toFixed(1)}% → <b>${b}</b> ${rb.toFixed(1)}% (${d >= 0 ? "+" : ""}${d.toFixed(1)}%p)`;
+    } else $("delta").textContent = "";
+
+    // zone table
+    let t = `<thead><tr><th rowspan="2">불량 사유</th>${ids.map(id => `<th colspan="3" class="grp">${id}</th>`).join("")}</tr><tr>${ids.map(() => ZONES.map(z => `<th>${z}</th>`).join("")).join("")}</tr></thead><tbody>`;
+    REASONS.forEach(r => {
+      t += `<tr class="clickable${state.reason === r.key ? " pick" : ""}" data-r="${r.key}"><td><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${color(r.key)};margin-right:6px"></i>${r.label}</td>`;
+      ids.forEach(id => ZONES.forEach(z => {
+        const zz = S[id].zone[z], c = (zz.by[r.key] || 0), rate = zz.n ? c / zz.n : 0;
+        const bg = c ? `background:color-mix(in srgb, ${color(r.key)} ${Math.min(70, Math.round(rate * 220))}%, transparent)` : "";
+        t += `<td style="${bg}">${c ? c + " <span style='color:var(--muted);font-size:11px'>(" + (rate * 100).toFixed(1) + "%)</span>" : "·"}</td>`;
+      }));
+      t += `</tr>`;
+    });
+    t += `<tr><td><b>불량 합계</b></td>${ids.map(id => ZONES.map(z => { const zz = S[id].zone[z]; return `<td><b>${zz.fail}</b> <span style='color:var(--muted);font-size:11px'>(${pct(zz.fail, zz.n)})</span></td>`; }).join("")).join("")}</tr>`;
+    t += `<tr><td>zone 다이 수</td>${ids.map(id => ZONES.map(z => `<td>${S[id].zone[z].n}</td>`).join("")).join("")}</tr></tbody>`;
+    $("zonetable").innerHTML = t;
+
+    // rule table
+    let rt = `<thead><tr><th>순서</th><th>열</th><th>합격 조건</th><th>걸렸을 때 사유</th></tr></thead><tbody>`;
+    RULES.forEach(r => {
+      rt += `<tr class="${state.reason === r.reason ? "pick" : ""}"><td>${r.order}</td><td>${r.label} <span style="color:var(--muted)">${r.col}</span></td><td>${r.cond} ${r.unit === "0 또는 1" ? "" : r.unit}</td><td>${r.reasonLabel}</td></tr>`;
+    });
+    $("ruletable").innerHTML = rt + "</tbody>";
+
+    renderDetail();
+    if (window.drawCharts) window.drawCharts();
+  }
+
+  function renderDetail() {
+    const el = $("detail");
+    if (!state.sel) return;
+    const d = data[state.sel.id][state.sel.i];
+    const j = judge(d), fail = d.pass_fail === "FAIL";
+    let h = `<h2>다이 상세 · ${state.sel.id} (${d.die_x}, ${d.die_y})</h2>`;
+    h += `<div class="row"><span>위치</span><span>${d.zone}, 중심에서 ${d.radius_mm} mm</span></div>`;
+    h += `<div class="row"><span>판정</span><span>${fail ? `<span class="tag" style="background:${color(d.fail_type)}">${REASON_LABEL[d.fail_type] || d.fail_type}</span>` : "합격"} (bin ${d.bin})</span></div>`;
+    RULES.forEach(r => {
+      const v = d[r.col], tripped = r.trips(v), first = j.rule === r;
+      h += `<div class="row"><span>${r.order}. ${r.label} · 조건 ${r.cond}</span><span style="${tripped ? "color:var(--bad);font-weight:600" : ""}">${v} ${r.unit === "0 또는 1" ? "" : r.unit}${first ? " ← 판정 근거" : tripped ? " (걸림)" : ""}</span></div>`;
+    });
+    el.innerHTML = h;
+  }
+
+  // ---- events
+  rmin.addEventListener("input", () => { state.rmin = Math.min(+rmin.value, state.rmax); rmin.value = state.rmin; render(); });
+  rmax.addEventListener("input", () => { state.rmax = Math.max(+rmax.value, state.rmin); rmax.value = state.rmax; render(); });
+  $("mode").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    state.mode = b.dataset.m;
+    document.querySelectorAll("#mode button").forEach(x => x.setAttribute("aria-pressed", x === b));
+    render();
+  });
+  function toggleReason(k) { state.reason = state.reason === k ? null : k; render(); }
+  document.addEventListener("click", e => {
+    const die = e.target.closest(".die");
+    if (die) { state.sel = { id: die.dataset.w, i: +die.dataset.i }; render(); return; }
+    const row = e.target.closest("tr.clickable"); if (row) { toggleReason(row.dataset.r); return; }
+    const lg = e.target.closest(".lg"); if (lg) toggleReason(lg.dataset.r);
+  });
+
+  window.DASH = { ids, data, W, maxR, state, inRange, REASONS, RULES, ZONES, REASON_LABEL };
+  render();
+})();
+</script>
+<script src="charts.js"></script>
+</body>
+</html>
